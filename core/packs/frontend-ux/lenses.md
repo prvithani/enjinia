@@ -1,6 +1,6 @@
 # frontend-ux: review lenses
 
-Added to the eight base lenses:
+Added to the base lenses (`core/lenses.md`):
 
 - Accessibility: names, roles, focus order, contrast, keyboard paths.
 - Design-system use: existing components and tokens used; no one-off

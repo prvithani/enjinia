@@ -1,6 +1,6 @@
 # ml-ds: review lenses
 
-Added to the eight base lenses:
+Added to the base lenses (`core/lenses.md`):
 
 - Leakage: any feature, join or aggregation that can see the future or the
   label.

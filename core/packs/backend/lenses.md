@@ -1,6 +1,6 @@
 # backend: review lenses
 
-Added to the eight base lenses:
+Added to the base lenses (`core/lenses.md`):
 
 - Concurrency: every shared write has an owner, a fence or a lock; boot
   and request paths are ordered as the concept says.

@@ -8,5 +8,5 @@ argument-hint: <feature folder> <slice>
 Read `${CLAUDE_PLUGIN_ROOT}/core/lifecycle.md` and
 `${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/operations.md`, then follow
 `${CLAUDE_PLUGIN_ROOT}/core/stages/phase-review.md` for: $ARGUMENTS
-For the base lenses, use the `branch-review` skill's eight lenses on the
-slice diff.
+For step 4, run the review on the slice diff as
+`${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/skills/review/SKILL.md` says.

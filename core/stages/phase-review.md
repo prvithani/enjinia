@@ -14,11 +14,8 @@ Per slice, after its last task, and once more after the last slice.
 3. Usable check: write in one paragraph what a user can do after this slice
    that they could not before, and confirm it from the tests or by running
    it.
-4. Review. The eight base lenses (correctness, crash-safety, reuse, tests,
-   performance, complexity, docs, design; the adapter names its tool for
-   them) plus the lenses of every pack in the slice, on the slice's diff,
-   each a fresh read-only reviewer. Frequency per the human's answer in
-   `triage.md`. Review rules: spec 7.3.
+4. Review (`lenses.md`) of the slice's diff, with the lenses of every
+   pack in the slice. Frequency per the human's answer in `triage.md`.
 5. Fix findings through stage 4's loop; the same reviewers re-check.
 
 Final review (after the last slice), in addition:

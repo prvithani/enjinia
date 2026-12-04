@@ -1,6 +1,6 @@
 # database: review lenses
 
-Added to the eight base lenses:
+Added to the base lenses (`core/lenses.md`):
 
 - Online-migration safety: no long lock or table rewrite on a large table
   while serving; backfills in batches; deploy order of code and schema.

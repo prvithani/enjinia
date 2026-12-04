@@ -1,6 +1,6 @@
 # ai-engineering: review lenses
 
-Added to the eight base lenses:
+Added to the base lenses (`core/lenses.md`):
 
 - Context hygiene: each role gets only the files it needs; no transcripts
   passed between roles.

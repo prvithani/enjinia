@@ -51,7 +51,10 @@ invariant, a component, a task and a passing test.
 | 2 Concept | `concept.md` | Invariants; those about concurrency, crashes, money or data integrity are model checked |
 | 3 Application design | `design.md`, `tasks.yaml` | Components, decision records, design review; tests written from the requirements before any code |
 | 4 Implementation | commits | One fresh agent per task makes the tests pass; a peer reviewer checks each slice |
-| 5 Review | `review.md` | Full test run, traceability check, review through 8 lenses |
+| 5 Review | `review.md` | Full test run, traceability check, review through 9 lenses |
+
+`/enjinia:review [base]` runs the stage 5 review on any branch, outside a
+lifecycle run.
 
 A slice is a thin feature increment that works end to end. Stages 2 to 5
 repeat for each slice. In an existing codebase, Enjinia first reads the code

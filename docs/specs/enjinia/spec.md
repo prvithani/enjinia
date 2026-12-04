@@ -127,8 +127,8 @@ parallel. Each task:
 
 ### 4.9 Stage 5: review
 
-Slice review, after each slice: the `branch-review` lenses plus the slice
-pack's lenses, a check that the slice is usable on its own, and
+Slice review, after each slice: the base lenses (`core/lenses.md`) plus the
+slice pack's lenses, a check that the slice is usable on its own, and
 `trace-check`.
 
 Final review, after the last slice:
@@ -223,11 +223,12 @@ in `design.md` raises it; it does not add it.
 
 Every reviewer, human-facing or internal:
 - A finding needs a concrete failure (input or state, then wrong result), a
-  measured cost, or a broken rule from the spec or an ADR. "Could be
+  measured cost, or a broken rule from the spec, an ADR or a lens. "Could be
   cleaner" is not a finding.
-- Zero findings is a normal result.
+- Zero findings is a normal result; the count does not measure the review.
 - Critical or Important only if a senior engineer would block the merge.
-- At most 3 Nits per lens, only if they change meaning or mislead.
+- At most 3 Nits per lens, only if they change meaning or mislead. Code
+  that follows the codebase convention is not a Nit.
 - A settled decision (spec or ADR) is not reopened without new evidence.
 - Reviewers get a fresh context: spec sections, invariants and the diff, not
   the implementer's reasoning.
@@ -339,7 +340,7 @@ decides changes.
 
 ```
 core/                 harness-free: stage instructions, roles, templates,
-                      packs, principles, patterns, scripts
+                      packs, principles, review lenses, patterns, scripts
 adapters/<harness>/   maps abstract operations to one harness's tools
 ```
 

@@ -1,6 +1,6 @@
 # database-systems: review lenses
 
-Added to the eight base lenses:
+Added to the base lenses (`core/lenses.md`):
 
 - Crash consistency of every write path: what a crash at each step
   leaves, and that recovery handles it.

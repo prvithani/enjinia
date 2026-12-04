@@ -1,6 +1,6 @@
 # data: review lenses
 
-Added to the eight base lenses:
+Added to the base lenses (`core/lenses.md`):
 
 - Lineage: every new table's sources are known and documented; nothing
   reads a table it should not.
