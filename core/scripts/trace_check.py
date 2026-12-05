@@ -3,11 +3,14 @@
 
 Usage:
   trace_check.py SPEC_DIR [--tests DIR]... [--report JUNIT_XML]...
-                 [--stage N] [--layers FILE]
+                 [--human-messages FILE] [--base REF] [--stage N]
+                 [--layers FILE]
 
 Formats read from SPEC_DIR (see tests/fixtures/clean for an example):
   requirements.md  list items `- BR-1: text`. Any `PREFIX-n` id. `NG-` ids
-                   (non-goals) need no coverage.
+                   (non-goals) need no coverage, but each says what the base
+                   does in its area: `(base: file:line and tests | none
+                   found: what was searched)`.
   concept.md       a ```yaml block with `invariants:`, each
                    {id, covers: [req ids], tier: formal|property|example,
                    model: path (formal tier only, relative to SPEC_DIR)}.
@@ -16,9 +19,28 @@ Formats read from SPEC_DIR (see tests/fixtures/clean for an example):
                    realizes: [req or invariant ids], kind, enforces:
                    [invariant ids], ...}. Once components exist, every
                    invariant needs a component that enforces it.
+                   With a formal invariant, also `model_cases:`, each
+                   {case, model, decision}. A case whose model is not the
+                   file:line of an existing line (for example `none`) needs
+                   a decision that cites the human.
   tasks.yaml       list of {id, slice, depends_on, covers, tests, ...}.
+  adr/*.md         `Status: accepted (user <id>)` cites the human's
+                   decision. Any other status (auto, proposed) is not one.
+  evidence/base-junit.xml  the full suite's JUnit report on the base. A test
+                   that passes there and fails, is skipped or is absent in
+                   --report is a gap, unless an accepted ADR cites an answer
+                   `approve` to a question that holds the test's `class/name`
+                   in backticks.
+  evidence/base-commit  the full sha of the commit the base report ran on.
+                   It must be an ancestor of --base and of HEAD, in the
+                   repository of the first --tests directory.
 Tests: Clojure `(deftest ^{:covers [:BR-1 :INV-2]} name ...)` under --tests.
-Report: JUnit XML; a test passes if its testcase has no failure or error.
+Report: JUnit XML; a test passes if its testcase has no failure, error or
+skip.
+Citations: every `(user <id>)` in a *.md under SPEC_DIR names a record of
+--human-messages: JSON lines {id, time, question, answer}, written by the
+adapter from records the human made (a typed message has an empty
+question). Ids are unique.
 
 --stage N fails only on gaps owned by stages 1..N (default 5).
 --layers names a YAML file `layers: [names]` and
@@ -29,6 +51,8 @@ read as false, `1.10` as 1.1) fails loudly.
 Exit 0 when no gap, 1 on gaps, 2 on unreadable input.
 """
 import argparse
+import json
+import subprocess
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -39,6 +63,8 @@ import yaml
 DEFAULT_LAYERS = Path(__file__).resolve().parents[1] / "packs/backend/layers.yaml"
 REQ_ITEM = re.compile(r"^\s*[-*]\s+([A-Z][A-Z0-9]*-\d+)\s*:")
 YAML_FENCE = re.compile(r"^```ya?ml\s*\n(.*?)^```", re.M | re.S)
+CITE = re.compile(r"\(user ([^\s()]+)\)")
+ADR_STATUS = re.compile(r"^Status:(.*)$", re.M)
 DEFTEST = re.compile(r"\(deftest\s+\^\{[^}]*:covers\s+\[([^\]]*)\][^}]*\}\s+([^\s()]+)")
 
 
@@ -51,6 +77,9 @@ SCHEMAS = {
     "component": {"name": ("str", True), "layer": ("layer", True), "owns": ("names", False),
                   "depends_on": ("names", False), "realizes": ("ids", False),
                   "kind": ({"mechanism", "policy", "glue"}, False), "enforces": ("ids", False)},
+    "model_case": {"case": ("str", True), "model": ("str", True), "decision": ("str", False)},
+    "record": {"id": ("str", True), "time": ("str", True), "question": ("str", True),
+               "answer": ("str", True)},
     "task": {"id": ("str", True), "slice": ("str", False), "depends_on": ("names", False),
              "covers": ("ids", False), "tests": ("names", False)},
 }
@@ -113,10 +142,61 @@ def yaml_key(path, key):
 
 
 def read_requirements(path):
+    """[(id, text)]; an item's text runs on over its indented lines."""
     if not path.exists():
         return []
-    return [m.group(1) for line in path.read_text().splitlines()
-            if (m := REQ_ITEM.match(line))]
+    items, in_item = [], False
+    for line in path.read_text().splitlines():
+        if m := REQ_ITEM.match(line):
+            items.append([m.group(1), line])
+            in_item = True
+        elif in_item and line.startswith((" ", "\t")) and line.strip():
+            items[-1][1] += " " + line.strip()
+        else:
+            in_item = False
+    return [tuple(i) for i in items]
+
+
+def read_records(path):
+    """{id: record} of the human's records; None when no file is given."""
+    if path is None:
+        return None
+    lines = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+    records = validate("record", lines, str(path), set())
+    if dup := duplicates([r["id"] for r in records]):
+        raise InputError(f"{path}: duplicate record id {', '.join(dup)}")
+    return {r["id"]: r for r in records}
+
+
+def approved_questions(spec, records):
+    """Questions the human answered `approve`, cited by an accepted ADR."""
+    out = []
+    for f in sorted((spec / "adr").glob("*.md")):
+        status = ADR_STATUS.search(f.read_text())
+        if status and re.match(r"\s*accepted(\s|\(|$)", status.group(1)):
+            out += [records[i]["question"] for i in CITE.findall(status.group(1))
+                    if i in records and records[i]["answer"].strip().casefold() == "approve"]
+    return out
+
+
+def base_unbound(spec, test_dirs, base_ref):
+    """Why evidence/base-commit is not a commit on the base, or None."""
+    f = spec / "evidence" / "base-commit"
+    if not f.exists():
+        return "no evidence/base-commit"
+    if not base_ref or not test_dirs:
+        return "needs --base and --tests"
+    sha = f.read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", sha):
+        return f"evidence/base-commit is not a full commit sha: {sha[:40]!r}"
+    for ref in (base_ref, "HEAD"):
+        git = subprocess.run(["git", "-C", str(test_dirs[0]), "merge-base", "--is-ancestor", sha, ref],
+                             capture_output=True, text=True)
+        if git.returncode == 1:
+            return f"{sha} is not an ancestor of {ref}"
+        if git.returncode:
+            return f"git: {git.stderr.strip()}"
+    return None
 
 
 def read_tests(dirs):
@@ -130,13 +210,14 @@ def read_tests(dirs):
     return tests
 
 
-def read_report(files):
-    """{test name: passed} from JUnit XML."""
+def read_report(files, by_class=False):
+    """{test name: passed} from JUnit XML; keys are "class/name" when by_class.
+    A skipped test has not passed."""
     result = {}
     for f in files:
         for case in ET.parse(f).getroot().iter("testcase"):
-            failed = case.find("failure") is not None or case.find("error") is not None
-            name = case.get("name")
+            failed = any(case.find(t) is not None for t in ("failure", "error", "skipped"))
+            name = f"{case.get('classname')}/{case.get('name')}" if by_class else case.get("name")
             result[name] = result.get(name, True) and not failed
     return result
 
@@ -175,12 +256,16 @@ def check_graph(stage, what, deps):
     return gaps, layers
 
 
-def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS):
-    """Return (rows, gaps, task_layers). Rows are matrix rows, one per requirement."""
+def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS, human_messages=None,
+          base_ref=None):
+    """Return (rows, gaps, task_layers, cited). Rows are matrix rows, one per
+    requirement; cited are the human's records the spec cites."""
     spec = Path(spec)
-    reqs = read_requirements(spec / "requirements.md")
+    req_items = read_requirements(spec / "requirements.md")
+    reqs = [r for r, _ in req_items]
     invs = yaml_key(spec / "concept.md", "invariants")
     comps = yaml_key(spec / "design.md", "components")
+    model_cases = yaml_key(spec / "design.md", "model_cases")
     tasks_path = spec / "tasks.yaml"
     tasks = (yaml.safe_load(tasks_path.read_text()) or []) if tasks_path.exists() else []
     tests = read_tests(test_dirs)
@@ -190,12 +275,26 @@ def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS):
     forbidden = {tuple(e) for e in rules.get("forbidden", [])}
     validate("invariant", invs, "concept.md", layer_names)
     validate("component", comps, "design.md", layer_names)
+    validate("model_case", model_cases, "design.md", layer_names)
     validate("task", tasks, "tasks.yaml", layer_names)
 
     gaps = []
     inv_ids = [i["id"] for i in invs]
     known_ids = set(reqs) | set(inv_ids)
     gaps += [Gap(1, "duplicate-id", i) for i in duplicates(reqs + inv_ids)]
+    gaps += [Gap(1, "non-goal-unchecked", r) for r, text in req_items
+             if r.startswith("NG-") and not re.search(r"\(base:\s*[^\s)]", text)]
+
+    # Stage 1 on: every citation of the human names a record the human made.
+    records = read_records(human_messages)
+    cites = [(f.relative_to(spec), i) for f in sorted(spec.rglob("*.md")) for i in CITE.findall(f.read_text())]
+    if records is None:
+        records = {}
+        if cites:
+            gaps.append(Gap(1, "human-messages-missing", f"{len(cites)} citation(s), no --human-messages"))
+    else:
+        gaps += [Gap(1, "record-not-found", f"{f}: {i}") for f, i in cites if i not in records]
+    cited = [records[i] for i in sorted({i for _, i in cites}) if i in records]
 
     # Stage 2: invariants.
     covers_of = {i["id"]: i.get("covers") or [] for i in invs}
@@ -249,6 +348,33 @@ def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS):
         gaps += [Gap(3, "component-enforces-unknown", f"{c['name']} -> {i}")
                  for i in c.get("enforces") or [] if i not in inv_ids]
 
+    def in_model(where):
+        """True when `where` is file:line of an existing line under SPEC_DIR."""
+        m = re.fullmatch(r"(.+):(\d+)", where)
+        f = m and spec / m.group(1)
+        return bool(f and f.is_file() and 1 <= int(m.group(2)) <= len(f.read_text().splitlines()))
+
+    if comps and any(i.get("tier") == "formal" for i in invs) and not model_cases:
+        gaps.append(Gap(3, "model-coverage-missing", "design.md has no model_cases"))
+    gaps += [Gap(3, "model-case-not-decided", c["case"]) for c in model_cases
+             if not in_model(c["model"]) and not CITE.search(c.get("decision") or "")]
+
+    # Stage 4: tests pinned on the base.
+    base_path = spec / "evidence" / "base-junit.xml"
+    if not base_path.exists():
+        gaps.append(Gap(4, "base-report-missing", str(base_path.relative_to(spec))))
+    elif not reports:
+        gaps.append(Gap(4, "branch-report-missing", "a base report but no --report"))
+    else:
+        if why := base_unbound(spec, test_dirs, base_ref):
+            gaps.append(Gap(4, "base-report-unbound", why))
+        questions = approved_questions(spec, records)
+        def cleared(test_id):
+            return any(f"`{test_id}`" in q for q in questions)
+        branch = read_report(reports, by_class=True)
+        gaps += [Gap(4, "pinned-test-lost", n) for n, ok in sorted(read_report([base_path], by_class=True).items())
+                 if ok and not branch.get(n) and not cleared(n)]
+
     # Stage 4: tasks.
     task_deps = {t["id"]: t.get("depends_on") or [] for t in tasks}
     task_gaps, task_layers = check_graph(4, "task", task_deps)
@@ -285,7 +411,7 @@ def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS):
             gaps.append(Gap(4, "requirement-without-task", r))
         if row_tests and evidence != "pass":
             gaps.append(Gap(5, "requirement-not-passing", f"{r}: {evidence}"))
-    return rows, gaps, task_layers
+    return rows, gaps, task_layers, cited
 
 
 def render(rows):
@@ -301,15 +427,17 @@ def main(argv=None):
     p.add_argument("spec")
     p.add_argument("--tests", action="append", default=[])
     p.add_argument("--report", action="append", default=[])
+    p.add_argument("--human-messages")
+    p.add_argument("--base")
     p.add_argument("--stage", type=int, default=5, choices=range(1, 6))
     p.add_argument("--layers", default=DEFAULT_LAYERS)
     a = p.parse_args(argv)
     try:
-        rows, gaps, layers = check(a.spec, a.tests, a.report, a.layers)
+        rows, gaps, layers, cited = check(a.spec, a.tests, a.report, a.layers, a.human_messages, a.base)
     except InputError as e:
         print(f"trace-check: invalid input:\n{e}", file=sys.stderr)
         return 2
-    except (OSError, yaml.YAMLError, ET.ParseError) as e:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ET.ParseError, json.JSONDecodeError) as e:
         print(f"trace-check: cannot read input: {e!r}", file=sys.stderr)
         return 2
     print(render(rows))
@@ -317,6 +445,10 @@ def main(argv=None):
         print("\nTask layers:")
         for n, layer in enumerate(layers):
             print(f"  {n}: {', '.join(layer)}")
+    if cited:
+        print("\nDecisions of the human cited here (check them at the next gate):")
+        for r in cited:
+            print(f"  {r['id']} {r['time']}: {r['question'] or '(typed)'} -> {r['answer']}")
     active = [g for g in gaps if g.stage <= a.stage]
     print(f"\n{len(active)} gap(s) through stage {a.stage}.")
     for g in sorted(active, key=lambda g: (g.stage, g.kind, g.detail)):

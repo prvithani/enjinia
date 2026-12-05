@@ -15,6 +15,8 @@
 - Rules:
   - Follow the contracts in the brief exactly (names, arguments, returns).
   - A test that cannot pass without editing it: stop and report why.
+  - A test outside the task that was green and is now red: stop and report
+    it as a design gap. Never edit it to pass.
   - A pattern, abstraction or file not in the design: stop and raise it.
   - Refactor the touched code to the principles first, then change
     behavior; adjacent code stays as it is.

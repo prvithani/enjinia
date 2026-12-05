@@ -40,7 +40,10 @@ docs/specs/webhook-retry/
 
 Every test names the requirements it covers. At each gate, a script
 (`core/scripts/trace_check.py`) checks that each requirement traces to an
-invariant, a component, a task and a passing test.
+invariant, a component, a task and a passing test. It also flags a test that
+passed on the base and fails or is gone on the branch, until the human
+approves losing it in a question that names it, and checks that every
+decision cited as the human's is one the human made.
 
 ## The lifecycle
 

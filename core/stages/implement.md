@@ -22,7 +22,11 @@ wrote, `as-is.md` and `docs/architecture/conventions.md` where it exists.
 3. Evidence. Decide how test results become a JUnit report for
    `trace_check.py` (see the pack's `verification.md`). Never change the
    repo's runner for this; wrap the run instead.
-4. If commits are approved: the first commit holds the test-author's tests
+4. Base. Run the full suite on the base once, with the evidence wrapper.
+   Keep the report as `<feature-dir>/evidence/base-junit.xml` and the
+   commit it ran on (`git rev-parse HEAD`) as `evidence/base-commit`.
+   `trace_check.py` reads both by name (lifecycle, "Always stop").
+5. If commits are approved: the first commit holds the test-author's tests
    and any runner registration, before any code.
 
 ## Per slice, in order (S0 first)
@@ -47,8 +51,17 @@ the layers):
    fix and re-check; then `gate` with both positions.
 4. Commit (if approved): one commit per task, explicit paths, the repo's
    message conventions.
+5. After the layer's last task: the full suite as a JUnit report, then
+   `trace_check.py` through stage 4, before any task of the next layer
+   starts. Once per layer, not per task: a broken pinned test still stops
+   the work before a dependent task builds on it, at half the runs. When
+   the layer had several tasks, rerun each one's tests to find the task
+   that broke it.
 
 Rules for every task:
+- A gap `pinned-test-lost` is a design gap, not a failing task. The lead
+  stops the slice and goes back to design (lifecycle, "Always stop"), even
+  when a later task is planned to turn the test green.
 - The implementer never edits tests written by the test-author. A test it
   cannot pass is raised to the peer-reviewer and the lead with the reason.
 - A pattern or abstraction not named in `design.md` is raised, not added.

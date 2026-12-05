@@ -9,7 +9,7 @@ Per slice, after its last task, and once more after the last slice.
    workspace's data; ask the human before overriding a guard. Run it with the evidence wrapper
    (`stages/implement.md`, before the first task, step 3) and paste the
    summary. Serialized if test runs can collide.
-2. `trace_check.py <feature-dir> --stage 5 --tests <dirs> --report <junit>`:
+2. `trace_check.py` through stage 5:
    every requirement of the slice has passing evidence.
 3. Usable check: write in one paragraph what a user can do after this slice
    that they could not before, and confirm it from the tests or by running

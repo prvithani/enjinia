@@ -8,7 +8,8 @@ runbook the lead (the agent that talks to the human) follows.
 Stage files use five abstract operations. The adapter maps them to tools.
 
 - `spawn(role, brief)`: start a fresh agent with the role file and a brief of
-  file pointers. Never pass a transcript.
+  file pointers. Never pass a transcript. The brief asks the agent to end
+  its report with a "For the human" list, empty or not.
 - `message(agent, text)`: continue an agent that is still running.
 - `run_layer(tasks)`: run independent tasks in parallel.
 - `gate(question)`: ask the human and wait.
@@ -24,7 +25,8 @@ branch); it records the choice in `triage.md`.
 ## Order
 
 0. `stages/triage.md`
-1. `stages/as-is.md` (existing mode only; may run beside step 2)
+1. `stages/as-is.md` (existing mode only; may run beside step 2, and ends
+   before step 2's non-goal check)
 2. `stages/requirements.md`
 3. `stages/concept.md` (calls `stages/spike.md` when a fact must be measured)
 4. `stages/app-design.md` (stage 3)
@@ -53,7 +55,18 @@ were open.
 
 Always `stop` and ask, at every level, when:
 - a requirement or invariant would change;
-- a decision would change behavior an existing test pins;
+- a decision would change behavior an existing test pins: a test green on
+  the base turns red, is skipped, is deleted, or is rewritten. For all but
+  rewritten tests, `trace_check.py` reports gap `pinned-test-lost` until
+  the human approves the loss: a `gate` whose question names each test by
+  its full report id in backticks (`` `class/name` ``), with the answers
+  `Approve` and `Reject`. An `accepted` ADR cites the `Approve` answer. A rewritten test is the
+  peer-reviewer's check;
+- implementation finds a case the design does not cover. The lead names it
+  a design gap and goes back to stage 3, or to stage 2 when an invariant or
+  the model is involved. The human gates the reopened stage at every level.
+  It never becomes a later task;
+- a role's report has an item in its "For the human" list;
 - a key decision rests on an unverified hypothesis that a spike cannot
   check (for example a dependency whose source is not available);
 - the model checker finds a violation that no design change fixes;
@@ -67,8 +80,16 @@ Always `stop` and ask, at every level, when:
 - Evidence or label. Every claim about the code cites file:line, or is marked
   `hypothesis` with how to disprove it.
 - Never edit the target repo's code before stage 4.
+- The lead passes each item of a role's "For the human" list to the human.
 - Each stage ends by running
   `python3 <enjinia>/core/scripts/trace_check.py <feature-dir> --stage N`
-  and reporting the gaps it owns. A gap the stage cannot close is listed in
-  the stage report, not hidden.
+  and reporting the gaps it owns. Every run passes `--human-messages
+  <file>` (the adapter says how to make it); once tests exist, `--tests
+  <dirs>`; from stage 4, `--report <junit>` of the full suite and `--base
+  <ref>`. Stage files name only the stage. A gap the stage cannot close is
+  listed in the stage report, not hidden.
+- A decision of the human is cited as `(user <id>)`: the id of the record
+  of the human's answer or message, from the file `--human-messages`
+  reads. Never paraphrase the human as their decision; cite it. The stage
+  report shows every cited record the checker prints.
 - Board: one item per stage, with the feature label, in the session board.

@@ -22,4 +22,10 @@ components:
     realizes: [INV-1]
     kind: policy
     enforces: [INV-1]
+model_cases:
+  - case: a crash between the inbox write and the acknowledgement
+    model: models/ingest.tla:1
+  - case: two partners send the same order
+    model: none
+    decision: (user 0001)
 ```

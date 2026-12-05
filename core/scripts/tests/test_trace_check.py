@@ -6,6 +6,7 @@ Run: python3 core/scripts/tests/test_trace_check.py
 import contextlib
 import io
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -18,18 +19,53 @@ CLEAN = HERE / "fixtures" / "clean"
 TEST_FILE = "test/ingest/core_test.clj"
 
 
-def run(edits):
-    """Copy the clean fixture, apply {file: (old, new)} edits, return gap kinds."""
-    with tempfile.TemporaryDirectory() as tmp:
-        spec = Path(tmp) / "spec"
-        shutil.copytree(CLEAN, spec)
-        for name, (old, new) in edits.items():
-            f = spec / name
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+def prepare(tmp, edits=()):
+    """Copy the clean fixture into a new git repository, tag its one commit
+    `base`, write evidence/base-commit, then apply {file: edit} edits. An edit
+    is (old, new), None to delete the file, or a function(spec) that returns
+    the file's new text."""
+    spec = Path(tmp) / "spec"
+    shutil.copytree(CLEAN, spec)
+    git(spec, "init", "-q")
+    git(spec, "add", ".")
+    git(spec, "commit", "-qm", "base")
+    git(spec, "tag", "base")
+    (spec / "evidence" / "base-commit").write_text(git(spec, "rev-parse", "HEAD") + "\n")
+    for name, edit in dict(edits).items():
+        f = spec / name
+        if edit is None:
+            f.unlink()
+        elif callable(edit):
+            f.write_text(edit(spec))
+        else:
+            old, new = edit
             text = f.read_text()
             assert old in text, f"fixture edit did not apply: {name}: {old!r}"
             f.write_text(text.replace(old, new, 1))
-        _, gaps, _ = trace_check.check(spec, [spec / "test"], [spec / "report.xml"])
+    return spec
+
+
+def run(edits):
+    """Gap kinds of the clean fixture after edits. A deleted report or message
+    file is not passed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = prepare(tmp, edits)
+        report, messages = spec / "report.xml", spec / "human-messages.jsonl"
+        _, gaps, _, _ = trace_check.check(spec, [spec / "test"], [report] if report.exists() else [],
+                                          human_messages=messages if messages.exists() else None,
+                                          base_ref="base")
         return {g.kind for g in gaps}
+
+
+def branch_commit(spec):
+    """A commit after the base, as evidence/base-commit's text."""
+    git(spec, "commit", "-q", "--allow-empty", "-m", "branch")
+    return git(spec, "rev-parse", "HEAD") + "\n"
 
 
 # Each case: edits to the clean fixture -> the exact set of gap kinds.
@@ -109,13 +145,110 @@ CASES = {
         {"requirement-without-task"}),
     "requirement-not-passing (failing test)": (
         {"report.xml": ('name="apply-once"/>', 'name="apply-once"><failure/></testcase>')},
-        {"requirement-not-passing"}),
+        {"requirement-not-passing", "pinned-test-lost"}),
     "requirement-not-passing (test not run)": (
         {"report.xml": ('<testcase classname="ingest.core-test" name="accepts-valid"/>', "")},
-        {"requirement-not-passing"}),
+        {"requirement-not-passing", "pinned-test-lost"}),
     "non-goal needs no coverage": (
-        {"requirements.md": ("- NG-1:", "- NG-2: Multi-region.\n- NG-1:")},
+        {"requirements.md": ("- NG-1:", "- NG-2: Multi-region. (base: none found: searched deploy/)\n- NG-1:")},
         set()),
+    # A non-goal must say what the base does in its area, so a non-goal never
+    # hides behavior the base already has (IVM: NG-2 and six tests).
+    "non-goal base note on a wrapped line": (
+        {"requirements.md": ("Ordering across partners. (base:", "Ordering across partners.\n  (base:")},
+        set()),
+    "non-goal-unchecked": (
+        {"requirements.md": (" (base: none found: searched ingest/ for\n  partner order and sequence)", "")},
+        {"non-goal-unchecked"}),
+    # A design that changes cases a formal model must say whether the model has
+    # them; a case the model lacks needs a cited decision of the human.
+    "model-coverage-missing": (
+        {"design.md": ("model_cases:", "unused_cases:")},
+        {"model-coverage-missing"}),
+    "model-case-not-decided": (
+        {"design.md": ("    decision: (user 0001)\n", "")},
+        {"model-case-not-decided"}),
+    "model-case-not-decided (not a file:line)": (
+        {"design.md": ("model: none\n    decision: (user 0001)\n", "model: n/a\n")},
+        {"model-case-not-decided"}),
+    "model-case-not-decided (a line past the end)": (
+        {"design.md": ("models/ingest.tla:1", "models/ingest.tla:999")},
+        {"model-case-not-decided"}),
+    "non-goal-unchecked (empty note)": (
+        {"requirements.md": ("(base: none found: searched ingest/ for\n  partner order and sequence)", "(base: )")},
+        {"non-goal-unchecked"}),
+    # Every citation of the human names a record the harness wrote; the lead
+    # cannot cite a decision that was never made.
+    "record-not-found (ADR)": (
+        {"adr/001-dedupe-key.md": ("(user 0002#1)", "(user 0002#9)")},
+        {"record-not-found", "pinned-test-lost"}),
+    "record-not-found (model case)": (
+        {"design.md": ("(user 0001)", "(user 0009)")},
+        {"record-not-found"}),
+    "record-not-found (an empty records file)": (
+        {"human-messages.jsonl": lambda spec: ""},
+        {"record-not-found", "pinned-test-lost"}),
+    "human-messages-missing": (
+        {"human-messages.jsonl": None},
+        {"human-messages-missing", "pinned-test-lost"}),
+    # A test green on the base and red or gone on the branch is the human's
+    # decision. Only an accepted ADR citing an `Approve` answer to a question
+    # that names the test's full id clears it. Red on the branch: see the
+    # requirement-not-passing cases.
+    "pinned-test-lost (the answer is not Approve)": (
+        {"human-messages.jsonl": ('"answer": "Approve"', '"answer": "Approve, but later"')},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (the ADR cites the Keep answer)": (
+        {"adr/001-dedupe-key.md": ("(user 0002#1)", "(user 0002#2)")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (the question names a longer id)": (
+        {"human-messages.jsonl": ("old-dedupe-by-hash`. Approve", "old-dedupe-by-hash-v2`. Approve")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (named only in the ADR's prose)": (
+        {"human-messages.jsonl": ("loses pinned test `ingest.core-test/old-dedupe-by-hash`.", "loses a pinned test.")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (a typed message names it)": (
+        {"human-messages.jsonl": ('{"id": "0001"', '{"id": "0003", "time": "2026-12-05T10:09:00Z", "question": "", '
+                                  '"answer": "Approve ingest.core-test/old-dedupe-by-hash"}\n{"id": "0001"'),
+         "adr/001-dedupe-key.md": ("(user 0002#1)", "(user 0003)")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (the question names a longer id after a dot)": (
+        {"human-messages.jsonl": ("old-dedupe-by-hash`. Approve", "old-dedupe-by-hash.v2`. Approve")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (the id is not in backticks)": (
+        {"human-messages.jsonl": ("`ingest.core-test/old-dedupe-by-hash`. Approve",
+                                  "ingest.core-test/old-dedupe-by-hash? Approve")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (a status that only starts with accepted)": (
+        {"adr/001-dedupe-key.md": ("accepted (user 0002#1)", "acceptedNOT (user 0002#1)")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (an auto ADR)": (
+        {"adr/001-dedupe-key.md": ("accepted (user 0002#1)", "auto 2026-12-05 (user 0002#1)")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (skipped on the branch)": (
+        {"report.xml": ('name="accepts-valid"/>', 'name="accepts-valid"><skipped/></testcase>')},
+        {"pinned-test-lost", "requirement-not-passing"}),
+    "pinned-test-lost (same name, other class)": (
+        {"evidence/base-junit.xml": ('<testcase classname="ingest.core-test" name="accepts-valid"/>',
+                                     '<testcase classname="ingest.core-test" name="accepts-valid"/>'
+                                     '<testcase classname="ingest.other-test" name="accepts-valid"/>')},
+        {"pinned-test-lost"}),
+    # The base report must come from a commit on the base, not the branch.
+    "base-report-unbound (no base commit)": (
+        {"evidence/base-commit": None},
+        {"base-report-unbound"}),
+    "base-report-unbound (a ref name, not a sha)": (
+        {"evidence/base-commit": lambda spec: "base\n"},
+        {"base-report-unbound"}),
+    "base-report-unbound (a branch commit)": (
+        {"evidence/base-commit": branch_commit},
+        {"base-report-unbound"}),
+    "base-report-missing": (
+        {"evidence/base-junit.xml": None},
+        {"base-report-missing"}),
+    "branch-report-missing": (
+        {"report.xml": None},
+        {"branch-report-missing", "requirement-not-passing"}),
 }
 
 
@@ -129,22 +262,21 @@ INVALID = {
     "number read from 1.10": ({"tasks.yaml": ("slice: S2", "slice: 1.10")}, "`slice` is 1.1"),
     "unknown component kind": ({"design.md": ("kind: policy", "kind: service")}, "`kind` is 'service'"),
     "record not a mapping": ({"tasks.yaml": ("- id: T3", "- T3\n- id: T4")}, "expected a mapping"),
+    "message id not a string": ({"human-messages.jsonl": ('{"id": "0001"', '{"id": 1')}, "`id` is 1"),
+    "duplicate record id": ({"human-messages.jsonl": ('{"id": "0002#2"', '{"id": "0002#1"')}, "duplicate record id"),
+    "message line not a mapping": ({"human-messages.jsonl": ('{"id": "0001"', '7\n{"id": "0001"')}, "expected a mapping"),
 }
 
 
 def run_invalid(edits):
     """Apply edits to a copy of the clean fixture; return the InputError text."""
     with tempfile.TemporaryDirectory() as tmp:
-        spec = Path(tmp) / "spec"
-        shutil.copytree(CLEAN, spec)
-        for name, (old, new) in edits.items():
-            f = spec / name
-            assert old in f.read_text(), f"fixture edit did not apply: {name}: {old!r}"
-            f.write_text(f.read_text().replace(old, new, 1))
+        spec = prepare(tmp, edits)
+        messages = spec / "human-messages.jsonl"
         try:
-            trace_check.check(spec, [spec / "test"], [spec / "report.xml"])
+            trace_check.check(spec, [spec / "test"], [spec / "report.xml"], human_messages=messages)
         except trace_check.InputError as e:
-            assert cli([str(spec)]) == 2, "invalid input must exit 2"
+            assert cli([str(spec), "--human-messages", str(messages)]) == 2, "invalid input must exit 2"
             return str(e)
         raise AssertionError("invalid input was accepted")
 
@@ -161,14 +293,22 @@ def main():
         got = run(edits)
         assert got == want, f"{name}: want {sorted(want)}, got {sorted(got)}"
 
-    _, _, layers = trace_check.check(CLEAN, [CLEAN / "test"], [CLEAN / "report.xml"])
+    _, _, layers, _ = trace_check.check(CLEAN, [CLEAN / "test"], [CLEAN / "report.xml"])
     assert layers == [["T1"], ["T2", "T3"]], f"task layers: {layers}"
 
-    full = [str(CLEAN), "--tests", str(CLEAN / "test"), "--report", str(CLEAN / "report.xml")]
-    assert cli(full) == 0, "clean spec must exit 0"
-    no_report = [str(CLEAN), "--tests", str(CLEAN / "test")]
-    assert cli(no_report) == 1, "missing evidence is a stage 5 gap"
-    assert cli(no_report + ["--stage", "4"]) == 0, "--stage 4 ignores stage 5 gaps"
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = prepare(tmp)
+        base = [str(spec), "--tests", str(spec / "test"), "--human-messages", str(spec / "human-messages.jsonl")]
+        full = base + ["--report", str(spec / "report.xml"), "--base", "base"]
+        assert cli(full) == 0, "clean spec must exit 0"
+        assert cli(base + ["--base", "base"]) == 1, "missing evidence is a stage 5 gap"
+        assert cli(base + ["--base", "base", "--stage", "3"]) == 0, "--stage 3 ignores stage 4 and 5 gaps"
+        assert cli(base + ["--base", "base", "--stage", "4"]) == 1, \
+            "with a base report, a run with no branch report is a gap"
+        assert cli(base + ["--report", str(spec / "report.xml"), "--stage", "4"]) == 1, \
+            "with no --base, the base report is unbound"
+        (spec / "human-messages.jsonl").write_bytes(b'{"id": "\xff"}\n')
+        assert cli(full) == 2, "a file that is not UTF-8 is unreadable input, not gaps"
 
     with tempfile.TemporaryDirectory() as tmp:
         bad = Path(tmp) / "spec"
