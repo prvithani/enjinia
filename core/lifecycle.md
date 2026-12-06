@@ -20,7 +20,9 @@ Stage files use five abstract operations. The adapter maps them to tools.
 Every artifact of one feature lives in one folder, `<feature-dir>`. Default:
 `docs/specs/<feature>/` in the target repo. Triage may choose another folder
 (for example an ignored scratch folder when another session owns the
-branch); it records the choice in `triage.md`.
+branch); it records the choice in `triage.md`. Another folder must be in a
+search folder of the human's settings (the adapter says which), or no check
+runs on it.
 
 ## Order
 
@@ -58,9 +60,10 @@ Always `stop` and ask, at every level, when:
 - a decision would change behavior an existing test pins: a test green on
   the base turns red, is skipped, is deleted, or is rewritten. For all but
   rewritten tests, `trace_check.py` reports gap `pinned-test-lost` until
-  the human approves the loss: a `gate` whose question names each test by
-  its full report id in backticks (`` `class/name` ``), with the answers
-  `Approve` and `Reject`. An `accepted` ADR cites the `Approve` answer. A rewritten test is the
+  the human approves the loss: a `gate` whose question names the feature
+  label and each test by its full report id in backticks
+  (`` `class/name` ``), with the answers `Approve` and `Reject`. An
+  `accepted` ADR cites the `Approve` answer. A rewritten test is the
   peer-reviewer's check;
 - implementation finds a case the design does not cover. The lead names it
   a design gap and goes back to stage 3, or to stage 2 when an invariant or
@@ -81,15 +84,14 @@ Always `stop` and ask, at every level, when:
   `hypothesis` with how to disprove it.
 - Never edit the target repo's code before stage 4.
 - The lead passes each item of a role's "For the human" list to the human.
-- Each stage ends by running
-  `python3 <enjinia>/core/scripts/trace_check.py <feature-dir> --stage N`
-  and reporting the gaps it owns. Every run passes `--human-messages
-  <file>` (the adapter says how to make it); once tests exist, `--tests
-  <dirs>`; from stage 4, `--report <junit>` of the full suite and `--base
-  <ref>`. Stage files name only the stage. A gap the stage cannot close is
-  listed in the stage report, not hidden.
+- Each stage ends by running `<enjinia>/core/scripts/trace_check.py` on
+  `<feature-dir>` and reporting the gaps the stage owns. The adapter runs
+  it and chooses its inputs (the human's records, test dirs, reports,
+  base), not the lead; it blocks a commit on a gap. Stage files name only
+  the stage. A gap the stage cannot close is listed in the stage report,
+  not hidden.
 - A decision of the human is cited as `(user <id>)`: the id of the record
-  of the human's answer or message, from the file `--human-messages`
-  reads. Never paraphrase the human as their decision; cite it. The stage
-  report shows every cited record the checker prints.
+  of the human's answer or message (the adapter says how to find it).
+  Never paraphrase the human as their decision; cite it. The stage report
+  shows every cited record the checker prints.
 - Board: one item per stage, with the feature label, in the session board.

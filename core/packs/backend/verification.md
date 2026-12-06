@@ -17,4 +17,7 @@ by changing the repo's runner:
   `summary-only`.
 
 Test names in the report must equal the `deftest` names that carry
-`covers` metadata.
+`covers` metadata. The `check:` block's `test_names` names the rule that
+gives a test file's class name in the report (`TEST_NAMES` in
+`trace_check.py`). For Clojure use `clojure`: `test/a/b_test.clj` is
+`a.b-test`.

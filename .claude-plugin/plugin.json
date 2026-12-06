@@ -8,5 +8,6 @@
   "license": "Apache-2.0",
   "skills": [
     "./adapters/claude-code/skills/"
-  ]
+  ],
+  "hooks": "./adapters/claude-code/hooks.json"
 }

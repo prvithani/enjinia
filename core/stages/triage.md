@@ -25,5 +25,9 @@ Output: `<feature-dir>/triage.md` from `templates/triage.md`.
 9. Terms: list words the area uses with more than one meaning, and define
    each before stage 1 uses it.
 10. Autonomy: propose a level with one sentence of reason.
+11. Check block: the `check:` block of `triage.md` names each repo and
+    branch the work lives on (fields: `templates/triage.md`). The adapter
+    checks a commit on that branch against this folder. Update it when the
+    place of the work changes.
 
 Gate: none. Triage is reported with stage 1.

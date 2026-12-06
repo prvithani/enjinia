@@ -4,8 +4,8 @@
 
 Usage: human_messages.py [PROJECTS_DIR] > FILE   (default ~/.claude/projects)
 
-The output feeds `trace_check.py --human-messages` (operations.md says
-where to write it).
+check_hook.py reads records() in memory; the output shows the lead the
+id of a record to cite.
 - A typed message: an entry `type: user` with `origin.kind: human`. Id is
   the entry's uuid; the question is empty.
 - A gate answer (AskUserQuestion): an entry whose `toolUseResult` holds

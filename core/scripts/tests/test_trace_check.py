@@ -5,6 +5,7 @@ Run: python3 core/scripts/tests/test_trace_check.py
 """
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -24,17 +25,17 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def prepare(tmp, edits=()):
-    """Copy the clean fixture into a new git repository, tag its one commit
-    `base`, write evidence/base-commit, then apply {file: edit} edits. An edit
-    is (old, new), None to delete the file, or a function(spec) that returns
-    the file's new text."""
-    spec = Path(tmp) / "spec"
+def prepare(tmp, edits=(), label="dedupe"):
+    """Copy the clean fixture into folder `label` (the feature label) of a new
+    git repository, tag its one commit `base`, write evidence/base-commit,
+    then apply {file: edit} edits. An edit is (old, new), None to delete the
+    file, or a function(spec) that returns the file's new text."""
+    spec = Path(tmp) / label
     shutil.copytree(CLEAN, spec)
-    git(spec, "init", "-q")
-    git(spec, "add", ".")
-    git(spec, "commit", "-qm", "base")
-    git(spec, "tag", "base")
+    git(tmp, "init", "-q")
+    git(tmp, "add", ".")
+    git(tmp, "commit", "-qm", "base")
+    git(tmp, "tag", "base")
     (spec / "evidence" / "base-commit").write_text(git(spec, "rev-parse", "HEAD") + "\n")
     for name, edit in dict(edits).items():
         f = spec / name
@@ -50,22 +51,39 @@ def prepare(tmp, edits=()):
     return spec
 
 
-def run(edits):
-    """Gap kinds of the clean fixture after edits. A deleted report or message
-    file is not passed."""
+def check(spec, base_refs=("base",)):
+    """Gap kinds of the spec at `spec`. A deleted report or message file is
+    not passed."""
+    report, messages = spec / "report.xml", spec / "human-messages.jsonl"
+    _, gaps, _, _ = trace_check.check(spec, [spec / "test"], [report] if report.exists() else [],
+                                      records=trace_check.read_records(messages) if messages.exists() else None,
+                                      base_refs=base_refs, test_names="clojure")
+    return {g.kind for g in gaps}
+
+
+def run(edits, label="dedupe"):
+    """Gap kinds of the clean fixture after edits."""
     with tempfile.TemporaryDirectory() as tmp:
-        spec = prepare(tmp, edits)
-        report, messages = spec / "report.xml", spec / "human-messages.jsonl"
-        _, gaps, _, _ = trace_check.check(spec, [spec / "test"], [report] if report.exists() else [],
-                                          human_messages=messages if messages.exists() else None,
-                                          base_ref="base")
-        return {g.kind for g in gaps}
+        return check(prepare(tmp, edits, label))
 
 
 def branch_commit(spec):
     """A commit after the base, as evidence/base-commit's text."""
     git(spec, "commit", "-q", "--allow-empty", "-m", "branch")
     return git(spec, "rev-parse", "HEAD") + "\n"
+
+
+def base_with(files):
+    """An edit of evidence/base-commit: commit {path under SPEC_DIR: text} on
+    the base, move the tag `base` there and name it. List it first."""
+    def edit(spec):
+        for name, text in files.items():
+            (spec / name).write_text(text)
+        git(spec, "add", "--", *files)
+        git(spec, "commit", "-qm", "more base")
+        git(spec, "tag", "-f", "base")
+        return git(spec, "rev-parse", "HEAD") + "\n"
+    return edit
 
 
 # Each case: edits to the clean fixture -> the exact set of gap kinds.
@@ -228,6 +246,26 @@ CASES = {
     "pinned-test-lost (skipped on the branch)": (
         {"report.xml": ('name="accepts-valid"/>', 'name="accepts-valid"><skipped/></testcase>')},
         {"pinned-test-lost", "requirement-not-passing"}),
+    # An approval holds for the feature its question names, so an Approve
+    # given for one feature does not clear the same test in another.
+    "pinned-test-lost (approved for another feature)": (
+        {"human-messages.jsonl": ("Feature dedupe", "Feature billing")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (the label starts a longer label)": (
+        {"human-messages.jsonl": ("Feature dedupe", "Feature dedupe-v2")},
+        {"pinned-test-lost"}),
+    "pinned-test-lost (the label ends a longer label)": (
+        {"human-messages.jsonl": ("Feature dedupe", "Feature pre-dedupe")},
+        {"pinned-test-lost"}),
+    "the label in backticks binds the approval": (
+        {"human-messages.jsonl": ("Feature dedupe", "Feature `dedupe`")},
+        set()),
+    "the label before a period binds the approval": (
+        {"human-messages.jsonl": ("Feature dedupe,", "For dedupe.")},
+        set()),
+    "pinned-test-lost (the label only as part of a dotted name)": (
+        {"human-messages.jsonl": ("Feature dedupe", "Feature x.dedupe")},
+        {"pinned-test-lost"}),
     "pinned-test-lost (same name, other class)": (
         {"evidence/base-junit.xml": ('<testcase classname="ingest.core-test" name="accepts-valid"/>',
                                      '<testcase classname="ingest.core-test" name="accepts-valid"/>'
@@ -243,6 +281,34 @@ CASES = {
     "base-report-unbound (a branch commit)": (
         {"evidence/base-commit": branch_commit},
         {"base-report-unbound"}),
+    # The base must be HEAD's merge base: an older base commit would miss the
+    # tests the base branch added since.
+    "base-report-unbound (an older base commit)": (
+        {"evidence/base-commit": lambda spec: base_with({"NOTES": "x"})(spec) and
+         git(spec, "rev-parse", "HEAD~1") + "\n"},
+        {"base-report-unbound"}),
+    # A base report from part of the suite would hide lost tests.
+    "base-report-partial": (
+        {"evidence/base-junit.xml": lambda spec: "<testsuites/>"},
+        {"base-report-partial"}),
+    "base-report-partial (an aliased deftest)": (
+        {"evidence/base-commit": base_with({"test/ingest/a_test.clj": "(ns ingest.a-test)\n(t/deftest x 1)\n"})},
+        {"base-report-partial"}),
+    "base-report-partial (a defspec)": (
+        {"evidence/base-commit": base_with({"test/ingest/p_test.clj": "(ns ingest.p-test)\n(defspec p 9 prop)\n"})},
+        {"base-report-partial"}),
+    # Only a file that defines a test is in the suite: like fixtures.clj, a
+    # file that names deftest in a comment holds none.
+    "base report needs no file without tests": (
+        {"evidence/base-commit": base_with({"test/ingest/helpers.clj": (
+            ";; use (deftest name ...)\n(ns ingest.helpers)\n"
+            "(comment\n  (deftest scratch (is (= 1 (inc 0)))))\n")})},
+        set()),
+    # A reporter may name a namespace only as its testsuite, with no testcase.
+    "base report names a class as a testsuite": (
+        {"evidence/base-commit": base_with({"test/ingest/e_test.clj": "(ns ingest.e-test)\n(deftest e (is 1))\n"}),
+         "evidence/base-junit.xml": ("</testsuites>", '<testsuite name="ingest.e-test"/></testsuites>')},
+        set()),
     "base-report-missing": (
         {"evidence/base-junit.xml": None},
         {"base-report-missing"}),
@@ -274,7 +340,8 @@ def run_invalid(edits):
         spec = prepare(tmp, edits)
         messages = spec / "human-messages.jsonl"
         try:
-            trace_check.check(spec, [spec / "test"], [spec / "report.xml"], human_messages=messages)
+            trace_check.check(spec, [spec / "test"], [spec / "report.xml"],
+                              records=trace_check.read_records(messages))
         except trace_check.InputError as e:
             assert cli([str(spec), "--human-messages", str(messages)]) == 2, "invalid input must exit 2"
             return str(e)
@@ -293,14 +360,19 @@ def main():
         got = run(edits)
         assert got == want, f"{name}: want {sorted(want)}, got {sorted(got)}"
 
+    assert run({}, label="ingest") == {"pinned-test-lost"}, \
+        "a label found only inside the test id does not bind the approval"
+    assert run({"human-messages.jsonl": ("Feature dedupe,", "Feature billing (namespace `ingest.core-test`),")},
+               label="ingest") == {"pinned-test-lost"}, "a label found only inside a backticked namespace"
     _, _, layers, _ = trace_check.check(CLEAN, [CLEAN / "test"], [CLEAN / "report.xml"])
     assert layers == [["T1"], ["T2", "T3"]], f"task layers: {layers}"
 
     with tempfile.TemporaryDirectory() as tmp:
         spec = prepare(tmp)
         base = [str(spec), "--tests", str(spec / "test"), "--human-messages", str(spec / "human-messages.jsonl")]
-        full = base + ["--report", str(spec / "report.xml"), "--base", "base"]
+        full = base + ["--report", str(spec / "report.xml"), "--base", "base", "--test-names", "clojure"]
         assert cli(full) == 0, "clean spec must exit 0"
+        assert cli(full[:-2]) == 1, "with no --test-names, the base report cannot be shown full"
         assert cli(base + ["--base", "base"]) == 1, "missing evidence is a stage 5 gap"
         assert cli(base + ["--base", "base", "--stage", "3"]) == 0, "--stage 3 ignores stage 4 and 5 gaps"
         assert cli(base + ["--base", "base", "--stage", "4"]) == 1, \
@@ -309,6 +381,42 @@ def main():
             "with no --base, the base report is unbound"
         (spec / "human-messages.jsonl").write_bytes(b'{"id": "\xff"}\n')
         assert cli(full) == 2, "a file that is not UTF-8 is unreadable input, not gaps"
+
+    # The base may be the remote's default branch or a local one ahead of it.
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = prepare(tmp, {"evidence/base-commit": branch_commit})
+        git(spec, "branch", "ahead")
+        assert check(spec, ["base", "ahead"]) == set(), "a base commit on either base ref is bound"
+
+    # Make's rule: a code change after the suite run makes the branch report
+    # stale; a spec edit (an ADR written after the run) does not.
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = prepare(tmp)
+        os.utime(spec / "report.xml", (1, 1))
+        assert check(spec) == set(), "files in the feature folder are not the suite's inputs"
+        (Path(tmp) / "core.clj").write_text("(ns core)\n")
+        assert check(spec) == {"branch-report-stale"}, "an untracked code file newer than the report"
+
+    # Two reports outside the feature folder: the run is as old as its older
+    # report, and a report is not an input of its own run.
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = prepare(tmp)
+        reports = [Path(tmp) / "r1.xml", Path(tmp) / "r2.xml"]
+        for t, f in zip((100, 300), reports):
+            shutil.copy(spec / "report.xml", f)
+            os.utime(f, (t, t))
+        (Path(tmp) / "core.clj").write_text("(ns core)\n")
+        os.utime(Path(tmp) / "core.clj", (200, 200))
+        _, gaps, _, _ = trace_check.check(spec, [spec / "test"], reports, base_refs=["base"], test_names="clojure")
+        stale = [Path(g.detail).name for g in gaps if g.kind == "branch-report-stale"]
+        assert stale == ["core.clj"], f"stale: {stale}"
+
+    # A file deleted after the run changed the code the run saw.
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = prepare(tmp, {"evidence/base-commit": base_with({"../core.clj": "(ns core)\n"})})
+        os.utime(spec / "report.xml", (1, 1))
+        (Path(tmp) / "core.clj").unlink()
+        assert "branch-report-stale" in check(spec), "a deleted file newer than the report"
 
     with tempfile.TemporaryDirectory() as tmp:
         bad = Path(tmp) / "spec"

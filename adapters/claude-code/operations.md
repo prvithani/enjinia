@@ -17,11 +17,18 @@ How the Claude Code adapter runs the abstract operations in
 - `stop(reason)`: end the turn with the reason and the board updated.
 
 Paths: `<enjinia>` is `${CLAUDE_PLUGIN_ROOT}`. The model checker is
-`${CLAUDE_PLUGIN_ROOT}/core/scripts/tlc`; trace-check is
-`python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/trace_check.py`. Its
-`--human-messages` file comes from
-`python3 ${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/human_messages.py >
-<scratch>/human-messages.jsonl`, made again before each run. Write it
-outside the feature folder: it holds every record the human made. To cite
-a decision, find its record in that file by the question's text; its `id`
-goes in `(user <id>)`.
+`${CLAUDE_PLUGIN_ROOT}/core/scripts/tlc`.
+
+Trace-check: the plugin's hook `adapters/claude-code/check_hook.py` runs it
+before each Bash command that makes a git commit and denies the command on
+a gap; at each stop it shows the gaps to the human. Its docstring lists the
+inputs it takes and the commands it cannot see. Search folders for a
+feature folder outside `docs/specs/`: the human sets `ENJINIA_SPECS_ROOTS`
+(colon-separated) in the `env` of `~/.claude/settings.json`. At a stage
+end, run
+`python3 ${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/check_hook.py <repo>`,
+or `<feature-dir>` before the branch has a `check:` entry. To cite a
+decision, find its record by the question's text in the output of
+`python3 ${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/human_messages.py`;
+its `id` goes in `(user <id>)`. Do not save that output in the feature
+folder: it holds every record the human made.

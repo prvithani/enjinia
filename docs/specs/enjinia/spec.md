@@ -174,6 +174,8 @@ The matrix `requirement -> invariant -> component -> test -> task ->
 evidence` is derived, never maintained by hand. `trace-check` builds it from
 the artifacts and the test report. The gaps it fails on are defined in
 `core/scripts/trace_check.py`; its self-check has one case per gap kind.
+In Claude Code, a hook runs it before each commit and denies the commit on a
+gap (`adapters/claude-code/check_hook.py`).
 
 The same graph code checks the component graph from `design.md`: no cycles,
 domain never depends on infrastructure, one owner per data entity, every

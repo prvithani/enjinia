@@ -1,0 +1,29 @@
+{
+  "description": "Enjinia trace-check: deny a git commit on a gap; show the gaps at each stop.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/check_hook.py\"",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/check_hook.py\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

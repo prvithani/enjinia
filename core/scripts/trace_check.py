@@ -3,8 +3,8 @@
 
 Usage:
   trace_check.py SPEC_DIR [--tests DIR]... [--report JUNIT_XML]...
-                 [--human-messages FILE] [--base REF] [--stage N]
-                 [--layers FILE]
+                 [--human-messages FILE] [--base REF]... [--stage N]
+                 [--layers FILE] [--test-names LANGUAGE]
 
 Formats read from SPEC_DIR (see tests/fixtures/clean for an example):
   requirements.md  list items `- BR-1: text`. Any `PREFIX-n` id. `NG-` ids
@@ -30,10 +30,18 @@ Formats read from SPEC_DIR (see tests/fixtures/clean for an example):
                    that passes there and fails, is skipped or is absent in
                    --report is a gap, unless an accepted ADR cites an answer
                    `approve` to a question that holds the test's `class/name`
-                   in backticks.
+                   in backticks and the feature label (SPEC_DIR's name) as a
+                   whole token (not part of `a.b`, `a-b` or `a/b`). The
+                   report must name every test class of the base commit's
+                   --tests files (--test-names).
   evidence/base-commit  the full sha of the commit the base report ran on.
-                   It must be an ancestor of --base and of HEAD, in the
-                   repository of the first --tests directory.
+                   It must be HEAD's merge base nearest HEAD among --base, in
+                   the repository of the first --tests directory: an older
+                   base would miss the tests the base branch added since.
+Every --report must be newer than each file outside SPEC_DIR that the
+branch changes in the working tree (make's rule; the suite reads no spec).
+A deleted file counts by its nearest existing folder, whose mtime the
+delete changed.
 Tests: Clojure `(deftest ^{:covers [:BR-1 :INV-2]} name ...)` under --tests.
 Report: JUnit XML; a test passes if its testcase has no failure, error or
 skip.
@@ -42,7 +50,9 @@ Citations: every `(user <id>)` in a *.md under SPEC_DIR names a record of
 adapter from records the human made (a typed message has an empty
 question). Ids are unique.
 
+--base may repeat: the remote's and the local default branch can differ.
 --stage N fails only on gaps owned by stages 1..N (default 5).
+--test-names names the language of the --tests files, a key of TEST_NAMES.
 --layers names a YAML file `layers: [names]` and
 `forbidden: [[from_layer, to_layer], ...]`.
 Records are type-checked (SCHEMAS); a wrong type, missing field or unknown
@@ -69,6 +79,30 @@ DEFTEST = re.compile(r"\(deftest\s+\^\{[^}]*:covers\s+\[([^\]]*)\][^}]*\}\s+([^\
 
 
 ID = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+
+
+def clojure_holds_tests(text):
+    """True when text defines a test outside `;` lines and `(comment ...)` forms."""
+    text = re.sub(r"(?m)^\s*;.*", "", text)
+    # ponytail: counts parens inside strings too; a real reader if that misleads.
+    while m := re.search(r"\(comment[\s)]", text):
+        depth = 0
+        for end in range(m.start(), len(text)):
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            if depth == 0:
+                break
+        text = text[:m.start()] + text[end + 1:]
+    return bool(re.search(r"\((?:[^\s()/]+/)?(?:deftest|defspec)\s", text))
+
+
+# Per language a `check:` entry names in `test_names` (mechanism; the pack says
+# which to use): (test file suffixes, text -> holds a test, path under a test
+# dir -> the class name a JUnit report gives its tests).
+TEST_NAMES = {
+    "clojure": ((".clj", ".cljc"), clojure_holds_tests,
+                lambda rel: rel.with_suffix("").as_posix().replace("/", ".").replace("_", "-")),
+}
+
 # Per record kind: field -> (type, required). "ids" is a list of requirement or
 # invariant ids; "names" a list of strings; a set is an allowed-values enum.
 SCHEMAS = {
@@ -82,6 +116,8 @@ SCHEMAS = {
                "answer": ("str", True)},
     "task": {"id": ("str", True), "slice": ("str", False), "depends_on": ("names", False),
              "covers": ("ids", False), "tests": ("names", False)},
+    "check": {"repo": ("str", True), "branch": ("str", True), "tests": ("names", False),
+              "layers": ("str", False), "test_names": (set(TEST_NAMES), False)},
 }
 
 
@@ -158,13 +194,19 @@ def read_requirements(path):
 
 
 def read_records(path):
-    """{id: record} of the human's records; None when no file is given."""
+    """The human's records in a JSON lines file; None when no file is given."""
     if path is None:
         return None
-    lines = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
-    records = validate("record", lines, str(path), set())
+    return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+
+
+def index_records(records):
+    """{id: record}; None when no records are given."""
+    if records is None:
+        return None
+    validate("record", records, "human messages", set())
     if dup := duplicates([r["id"] for r in records]):
-        raise InputError(f"{path}: duplicate record id {', '.join(dup)}")
+        raise InputError(f"human messages: duplicate record id {', '.join(dup)}")
     return {r["id"]: r for r in records}
 
 
@@ -179,24 +221,81 @@ def approved_questions(spec, records):
     return out
 
 
-def base_unbound(spec, test_dirs, base_ref):
-    """Why evidence/base-commit is not a commit on the base, or None."""
+def git(where, *args):
+    return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True)
+
+
+def nearest_base(where, base_refs):
+    """HEAD's merge base nearest HEAD among base_refs; None when it has none.
+    A local default branch ahead of origin gives a newer base than origin."""
+    bases = [b for r in base_refs if (b := git(where, "merge-base", "HEAD", r).stdout.strip())]
+    return min(bases, key=lambda b: int(git(where, "rev-list", "--count", f"{b}..HEAD").stdout), default=None)
+
+
+def base_commit(spec, test_dirs, base_refs):
+    """(sha, None) when evidence/base-commit is nearest_base; else (None, why)."""
     f = spec / "evidence" / "base-commit"
     if not f.exists():
-        return "no evidence/base-commit"
-    if not base_ref or not test_dirs:
-        return "needs --base and --tests"
+        return None, "no evidence/base-commit"
+    if not base_refs or not test_dirs:
+        return None, "needs --base and --tests"
     sha = f.read_text().strip()
     if not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", sha):
-        return f"evidence/base-commit is not a full commit sha: {sha[:40]!r}"
-    for ref in (base_ref, "HEAD"):
-        git = subprocess.run(["git", "-C", str(test_dirs[0]), "merge-base", "--is-ancestor", sha, ref],
-                             capture_output=True, text=True)
-        if git.returncode == 1:
-            return f"{sha} is not an ancestor of {ref}"
-        if git.returncode:
-            return f"git: {git.stderr.strip()}"
-    return None
+        return None, f"evidence/base-commit is not a full commit sha: {sha[:40]!r}"
+    base = nearest_base(test_dirs[0], base_refs)
+    if sha != base:
+        return None, f"{sha} is not the merge base of HEAD and {' or '.join(base_refs)} ({base})"
+    return sha, None
+
+
+def branch_changes(where, base_refs):
+    """Files the branch changes in the working tree, from nearest_base or from
+    HEAD (a file put back to its base content still differs from HEAD);
+    None when it has none. Untracked files count: `git add x && git commit`
+    leaves x untracked when a hook runs. A rename counts as a delete and an
+    add, because a move keeps the file's mtime."""
+    top = Path(git(where, "rev-parse", "--show-toplevel").stdout.strip())
+    base = nearest_base(where, base_refs)
+    if base is None:
+        return None
+    names = (git(top, "diff", "-z", "--name-only", "--no-renames", base).stdout +
+             git(top, "diff", "-z", "--name-only", "--no-renames", "HEAD").stdout +
+             git(top, "ls-files", "-z", "--others", "--exclude-standard").stdout)
+    return [top / n for n in dict.fromkeys(names.split("\0")) if n]
+
+
+def test_classes(sha, test_dirs, test_names):
+    """Class names of the test files under test_dirs at commit sha."""
+    suffixes, holds_tests, classname = TEST_NAMES[test_names]
+    top = Path(git(test_dirs[0], "rev-parse", "--show-toplevel").stdout.strip()).resolve()
+    out = set()
+    for d in test_dirs:
+        rel = Path(d).resolve().relative_to(top)
+        tree = git(top, "ls-tree", "-r", "-z", "--name-only", sha, "--", rel.as_posix()).stdout
+        names = [n for n in tree.split("\0") if n.endswith(suffixes)]
+        out |= {classname(Path(n).relative_to(rel)) for n, text in zip(names, blobs(top, sha, names))
+                if holds_tests(text)}
+    return out
+
+
+def blobs(top, sha, names):
+    """The text of each file in names at commit sha, read by one git process."""
+    data = subprocess.run(["git", "-C", str(top), "cat-file", "--batch"], capture_output=True,
+                          input="".join(f"{sha}:{n}\n" for n in names).encode()).stdout
+    out, pos = [], 0
+    for _ in names:
+        head = data.index(b"\n", pos)
+        size = int(data[pos:head].split()[2])
+        out.append(data[head + 1:head + 1 + size].decode(errors="replace"))
+        pos = head + 2 + size
+    return out
+
+
+def mtime(f):
+    """f's mtime; for a deleted file, its nearest existing folder's."""
+    while not f.exists():
+        f = f.parent
+    return f.stat().st_mtime
 
 
 def read_tests(dirs):
@@ -256,10 +355,11 @@ def check_graph(stage, what, deps):
     return gaps, layers
 
 
-def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS, human_messages=None,
-          base_ref=None):
+def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS, records=None, base_refs=(),
+          test_names=None):
     """Return (rows, gaps, task_layers, cited). Rows are matrix rows, one per
-    requirement; cited are the human's records the spec cites."""
+    requirement; records are the human's (read_records), None when not given;
+    cited are the records the spec cites."""
     spec = Path(spec)
     req_items = read_requirements(spec / "requirements.md")
     reqs = [r for r, _ in req_items]
@@ -286,7 +386,7 @@ def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS, human_mess
              if r.startswith("NG-") and not re.search(r"\(base:\s*[^\s)]", text)]
 
     # Stage 1 on: every citation of the human names a record the human made.
-    records = read_records(human_messages)
+    records = index_records(records)
     cites = [(f.relative_to(spec), i) for f in sorted(spec.rglob("*.md")) for i in CITE.findall(f.read_text())]
     if records is None:
         records = {}
@@ -366,11 +466,27 @@ def check(spec, test_dirs=(), reports=(), layers_file=DEFAULT_LAYERS, human_mess
     elif not reports:
         gaps.append(Gap(4, "branch-report-missing", "a base report but no --report"))
     else:
-        if why := base_unbound(spec, test_dirs, base_ref):
+        sha, why = base_commit(spec, test_dirs, base_refs)
+        if why:
             gaps.append(Gap(4, "base-report-unbound", why))
+        else:
+            root = ET.parse(base_path).getroot()
+            in_base = ({c.get("classname") for c in root.iter("testcase")} |
+                       {s.get("name") for s in root.iter("testsuite")})
+            missing = (sorted(test_classes(sha, test_dirs, test_names) - in_base) if test_names else
+                       ["no --test-names, so the test files are unknown"])
+            gaps += [Gap(4, "base-report-partial", c) for c in missing]
+            oldest = min(Path(r).stat().st_mtime for r in reports)
+            inputs = {Path(r).resolve() for r in reports}
+            gaps += [Gap(4, "branch-report-stale", str(f)) for f in branch_changes(test_dirs[0], base_refs) or []
+                     if f.resolve() not in inputs and spec.resolve() not in f.resolve().parents
+                     and mtime(f) > oldest]
+        # The label binds an approval to this feature. A test id or namespace
+        # may hold it as a part (`ingest.core-test`), which does not count.
+        label = re.compile(rf"(?<![\w./-]){re.escape(spec.resolve().name)}(?![\w/-]|\.\w)")
         questions = approved_questions(spec, records)
         def cleared(test_id):
-            return any(f"`{test_id}`" in q for q in questions)
+            return any(f"`{test_id}`" in q and label.search(q) for q in questions)
         branch = read_report(reports, by_class=True)
         gaps += [Gap(4, "pinned-test-lost", n) for n, ok in sorted(read_report([base_path], by_class=True).items())
                  if ok and not branch.get(n) and not cleared(n)]
@@ -428,12 +544,14 @@ def main(argv=None):
     p.add_argument("--tests", action="append", default=[])
     p.add_argument("--report", action="append", default=[])
     p.add_argument("--human-messages")
-    p.add_argument("--base")
+    p.add_argument("--base", action="append", default=[])
     p.add_argument("--stage", type=int, default=5, choices=range(1, 6))
     p.add_argument("--layers", default=DEFAULT_LAYERS)
+    p.add_argument("--test-names", choices=sorted(TEST_NAMES))
     a = p.parse_args(argv)
     try:
-        rows, gaps, layers, cited = check(a.spec, a.tests, a.report, a.layers, a.human_messages, a.base)
+        rows, gaps, layers, cited = check(a.spec, a.tests, a.report, a.layers, read_records(a.human_messages),
+                                          a.base, a.test_names)
     except InputError as e:
         print(f"trace-check: invalid input:\n{e}", file=sys.stderr)
         return 2
