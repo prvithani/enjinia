@@ -1,6 +1,6 @@
 # ADR <NNN>: <decision title>
 
-Status: proposed | accepted <date> | auto <date> (decided by the lead at L2+)
+Status: proposed | accepted (user <id>) | auto <date>
 
 ## Context
 

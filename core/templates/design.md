@@ -13,7 +13,10 @@ Status: draft | approved <date>
      responsibility (one sentence), owns (data entities), exposes (contract),
      depends_on (component names), realizes (requirement and invariant ids),
      pattern (name and reason, or none), domain (pack), second_user
-     (mechanism only), enforces (invariant ids; say how in responsibility). -->
+     (mechanism only), enforces (invariant ids; say how in responsibility).
+     model_cases: with a formal invariant, each case the design changes that
+     the model could break; model is file:line or none; a none case needs
+     a cited decision of the human. -->
 
 ```yaml
 components:
@@ -28,6 +31,10 @@ components:
     pattern: none
     domain: backend
     enforces: []
+model_cases:
+  - case: <a case the design changes>
+    model: <models/x.tla:line | none>
+    decision: (user <id>)
 ```
 
 ## Flows

@@ -24,7 +24,7 @@ Status: draft | approved <date>
 ## Goals and non-goals
 
 - G-1: <text>
-- NG-1: <text>
+- NG-1: <text> (base: <file:line and tests> | none found: <what was searched>)
 
 ## Assumptions
 

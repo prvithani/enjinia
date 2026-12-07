@@ -73,7 +73,8 @@ the target repo (including `conventions.md`). Later features start from it.
 An interview, in rounds, until requirement IDs are stable. Requirement types:
 `BR-` business, `FR-` functional, `NFR-` non-functional, `TR-` technical,
 `G-` goals, `NG-` non-goals, `EB-` existing behavior that must not change
-(existing mode). Packs add types.
+(existing mode). Packs add types. Each `NG-` row says what the base does in
+its area: a non-goal never permits breaking behavior the base has.
 
 ### 4.5 Stage 2: conceptual design
 
@@ -103,7 +104,8 @@ for feasibility; stage 3 uses them to choose between designs.
 
 Output:
 - `design.md`: components, interfaces, sequence flows, slices. Fixed fields
-  per component (section 7.1).
+  per component (section 7.1). With a formal invariant, the cases the
+  design changes and whether the model has each.
 - ADRs: each significant decision with 2-3 options, the choice and the
   reason. When two principles conflict, the ADR names the winner and why:
   the one that cuts future cost in this codebase.
@@ -170,12 +172,10 @@ those two places. Freeze them before B reads them.
 
 The matrix `requirement -> invariant -> component -> test -> task ->
 evidence` is derived, never maintained by hand. `trace-check` builds it from
-the artifacts and the test report and fails on:
-- a requirement with no task or no test.
-- a task that covers nothing.
-- a test ID that does not exist.
-- an invariant without a test at its tier.
-- a cycle in `tasks.yaml`.
+the artifacts and the test report. The gaps it fails on are defined in
+`core/scripts/trace_check.py`; its self-check has one case per gap kind.
+In Claude Code, a hook runs it before each commit and denies the commit on a
+gap (`adapters/claude-code/check_hook.py`).
 
 The same graph code checks the component graph from `design.md`: no cycles,
 domain never depends on infrastructure, one owner per data entity, every
@@ -251,12 +251,8 @@ Gates are set by reversibility and blast radius, not by stage.
 | L2 default | requirements, concept | design, plan, slice reviews |
 | L3 trusted | requirements, final review | everything in between |
 
-Always stop, at every level:
-- a requirement or invariant would change.
-- the model checker finds a violation with no design fix.
-- a review loop reaches 3 rounds.
-- cost or time exceeds twice the estimate.
-- push, merge, deploy, or any external write other than a Linear status.
+Some stops apply at every level. The list is in `core/lifecycle.md`
+("Always stop"), its only copy.
 
 Every agent decision is an ADR tagged `auto`. Each stage report lists them,
 so the human can veto after the fact.
