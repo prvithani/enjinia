@@ -11,6 +11,6 @@
 - Rules: spec 7.3. Also check: the contracts match the brief; the named
   pattern is used and no unnamed pattern or abstraction appeared; no test
   written by the test-author was edited; existing behavior the task touches
-  is still pinned. At most 3 rounds per task.
+  is still pinned. Rounds run until you approve (`../lenses.md`).
 - Output: approve, or a findings table (id, severity, file:line, finding,
   consequence) and the count line.

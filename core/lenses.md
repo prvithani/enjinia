@@ -63,7 +63,12 @@ conform to, if any.
 - The review ends with one consolidated table: lens, severity, `file:line`,
   finding, evidence. Run on its own, it then stops for the human's go
   before any fix. In stage 5, step 5 says how fixes run.
-- After all fixes, each reviewer re-checks its own findings once:
-  resolved, partly or not, with `file:line`, plus any defect the fixes
-  added. A lens with a Critical or Important finding re-checks; a Nit-only
-  lens re-checks only when a fix touched its files.
+- After all fixes, each reviewer re-checks its own findings: resolved,
+  partly or not, with `file:line`, plus any defect the fixes added. Fixes
+  and re-checks repeat until every reviewer approves the exact code that
+  merges. An open question is not an approval. There is no round limit, but
+  two cases go to the human (`gate`): a disagreement on a judgment, not a
+  defect, with both positions; and two rounds that each find a new case in
+  the same area, with a proposal for a read-only design pass. A lens with
+  a Critical or Important finding re-checks; a Nit-only lens re-checks only
+  when a fix touched its files, otherwise its approval stands.

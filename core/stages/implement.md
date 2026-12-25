@@ -53,8 +53,8 @@ the layers):
 2. When the implementer reports, the lead reruns the task's tests itself.
    A report is not evidence.
 3. `spawn` or `message` the slice's peer-reviewer with the diff of this
-   task only, the task card and the design sections. At most 3 rounds of
-   fix and re-check; then `gate` with both positions.
+   task only, the task card and the design sections. Fix and re-check until
+   the reviewer approves, under the round rules in `../lenses.md`.
 4. After the layer's last edit, review fixes included: the full suite as
    a JUnit report in `<feature-dir>/evidence/branch-junit.xml`, then
    `trace_check.py` through stage 4, before any task of the next layer

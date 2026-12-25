@@ -122,8 +122,8 @@ parallel. Each task:
 - a fresh `implementer` with a file-pointer brief: task card, linked spec
   sections, invariants, test list, relevant `conventions.md` section.
 - the implementer may not edit tests written by `test-author`.
-- a `peer-reviewer` reviews; at most 3 rounds, then both positions go to the
-  human.
+- a `peer-reviewer` reviews until it approves; a disagreement on a judgment
+  goes to the human with both positions.
 - existing mode: refactor the touched code to the principles first, as its
   own reviewable step, then change behavior.
 

@@ -80,8 +80,9 @@ one later.
 | L3 | requirements and the final review | everything in between |
 
 Some events stop the run at every level, L3 included. Enjinia asks you when
-a requirement or invariant would change, when a review reaches 3 rounds,
-when cost passes twice the estimate, and before any push, merge or deploy.
+a requirement or invariant would change, when a review disagrees on a
+judgment or keeps finding new cases in one area, when cost passes twice the
+estimate, and before any push, merge or deploy.
 
 ## Domain packs
 

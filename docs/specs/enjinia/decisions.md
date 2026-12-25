@@ -211,7 +211,8 @@ level; you confirm it at the requirements gate.
 Always stop, at every level:
 - a requirement or invariant would change (loopback that changes scope)
 - the model checker finds a violation with no design fix
-- a review loop reaches 3 rounds
+- a review disagrees on a judgment, or two rounds each find a new case in the
+  same area
 - cost or time exceeds the estimate by 2x
 - push, merge, deploy, or any external write except Linear status
 

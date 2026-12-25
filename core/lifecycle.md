@@ -73,7 +73,8 @@ Always `stop` and ask, at every level, when:
 - a key decision rests on an unverified hypothesis that a spike cannot
   check (for example a dependency whose source is not available);
 - the model checker finds a violation that no design change fixes;
-- a review loop reaches 3 rounds;
+- a review disagrees on a judgment, or two rounds each find a new case in
+  the same area (`lenses.md`);
 - cost or time passes twice the estimate;
 - the next step is a push, merge, deploy, or any write outside
   `<feature-dir>` other than a tracker status.

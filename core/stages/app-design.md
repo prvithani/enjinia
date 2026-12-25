@@ -35,9 +35,8 @@ Output: `<feature-dir>/design.md` from `templates/design.md`, ADRs,
    layers, owners, realizes) are fixed before review.
 10. Design review: `spawn(design-reviewer, brief)` with `design.md`,
    `concept.md`, `models/`, `requirements.md`, `../principles.md` and the
-   ADRs. Fix or
-   answer each finding; the same reviewer re-checks (`message`). At most 3
-   rounds, then `gate` with both positions.
+   ADRs. Fix or answer each finding; the same reviewer re-checks
+   (`message`) until it approves, under the round rules in `../lenses.md`.
 11. Tests: `spawn(test-author, brief)` after the review passes. Then run the
    tests on the current code: tests for new behavior must fail, tests for
    `EB-` rows must pass. A new-behavior test that passes today tests
